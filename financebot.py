@@ -8,41 +8,42 @@ import time
 import pytz
 import os
 
-# OpenAI API Key
+# ============ 密钥自检（启动即明确报错，避免"秒退"看不出原因）============
 openai_api_key = os.getenv("OPENAI_API_KEY")
-# 从环境变量获取 Server酱 SendKeys
 server_chan_keys_env = os.getenv("SERVER_CHAN_KEYS")
+
+missing = []
+if not openai_api_key:
+    missing.append("OPENAI_API_KEY（DeepSeek API Key）")
 if not server_chan_keys_env:
-    raise ValueError("环境变量 SERVER_CHAN_KEYS 未设置，请在Github Actions中设置此变量！")
-server_chan_keys = server_chan_keys_env.split(",")
+    missing.append("SERVER_CHAN_KEYS（Server酱 SendKey）")
+if missing:
+    raise ValueError(
+        "以下环境变量未设置: " + "、".join(missing) +
+        "。请在 GitHub 仓库 Settings -> Secrets and variables -> Actions 中添加同名 Secret。"
+    )
+server_chan_keys = [k.strip() for k in server_chan_keys_env.split(",") if k.strip()]
+if not server_chan_keys:
+    raise ValueError("SERVER_CHAN_KEYS 为空或格式错误，请用英文逗号分隔 SendKey。")
 
 openai_client = OpenAI(api_key=openai_api_key, base_url="https://api.deepseek.com/v1")
 
-# RSS源地址列表
+# RSS源地址列表（已移除失效源：36氪返回HTML、香港经济日报与BBC当前不可达）
 rss_feeds = {
-    "💲 华尔街见闻":{
-        "华尔街见闻":"https://dedicated.wallstreetcn.com/rss.xml",      
+    "💲 华尔街见闻": {
+        "华尔街见闻": "https://dedicated.wallstreetcn.com/rss.xml",
     },
-    "💻 36氪":{
-        "36氪":"https://36kr.com/feed",   
-        },
     "🇨🇳 中国经济": {
-        "香港經濟日報":"https://www.hket.com/rss/china",
-        "东方财富":"http://rss.eastmoney.com/rss_partener.xml",
-        "百度股票焦点":"http://news.baidu.com/n?cmd=1&class=stock&tn=rss&sub=0",
-        "中新网":"https://www.chinanews.com.cn/rss/finance.xml",
-        "国家统计局-最新发布":"https://www.stats.gov.cn/sj/zxfb/rss.xml",
+        "东方财富": "http://rss.eastmoney.com/rss_partener.xml",
+        "百度股票焦点": "http://news.baidu.com/n?cmd=1&class=stock&tn=rss&sub=0",
+        "中新网": "https://www.chinanews.com.cn/rss/finance.xml",
+        "国家统计局-最新发布": "https://www.stats.gov.cn/sj/zxfb/rss.xml",
     },
-      "🇺🇸 美国经济": {
-        "华尔街日报 - 经济":"https://feeds.content.dowjones.io/public/rss/WSJcomUSBusiness",
-        "华尔街日报 - 市场":"https://feeds.content.dowjones.io/public/rss/RSSMarketsMain",
+    "🇺🇸 美国经济": {
+        "华尔街日报 - 经济": "https://feeds.content.dowjones.io/public/rss/WSJcomUSBusiness",
+        "华尔街日报 - 市场": "https://feeds.content.dowjones.io/public/rss/RSSMarketsMain",
         "MarketWatch美股": "https://www.marketwatch.com/rss/topstories",
-        "ZeroHedge华尔街新闻": "https://feeds.feedburner.com/zerohedge/feed",
         "ETF Trends": "https://www.etftrends.com/feed/",
-    },
-    "🌍 世界经济": {
-        "华尔街日报 - 经济":"https://feeds.content.dowjones.io/public/rss/socialeconomyfeed",
-        "BBC全球经济": "http://feeds.bbci.co.uk/news/business/rss.xml",
     },
 }
 
@@ -72,7 +73,6 @@ def fetch_feed_with_headers(url):
     }
     return feedparser.parse(url, request_headers=headers)
 
-
 # 自动重试获取 RSS
 def fetch_feed_with_retry(url, retries=3, delay=5):
     for i in range(retries):
@@ -86,10 +86,17 @@ def fetch_feed_with_retry(url, retries=3, delay=5):
     print(f"❌ 跳过 {url}, 尝试 {retries} 次后仍失败。")
     return None
 
+# 把链接统一成 https，并去掉会被 Markdown 误解析的字符（微信里更可靠）
+def normalize_link(link):
+    link = (link or "").strip()
+    if link.startswith("http://"):
+        link = "https://" + link[len("http://"):]
+    return link.replace(" ", "%20")
+
 # 获取RSS内容（爬取正文但不展示）
-def fetch_rss_articles(rss_feeds, max_articles=10):
+def fetch_rss_articles(rss_feeds, max_articles=5):
     news_data = {}
-    analysis_text = ""  # 用于AI分析的正文内容
+    analysis_text = ""
 
     for category, sources in rss_feeds.items():
         category_content = ""
@@ -101,10 +108,10 @@ def fetch_rss_articles(rss_feeds, max_articles=10):
                 continue
             print(f"✅ {source} RSS 获取成功，共 {len(feed.entries)} 条新闻")
 
-            articles = []  # 每个source都需要重新初始化列表
-            for entry in feed.entries[:5]:
-                title = entry.get('title', '无标题')
-                link = entry.get('link', '') or entry.get('guid', '')
+            articles = []
+            for entry in feed.entries[:max_articles]:
+                title = (entry.get('title', '无标题') or '无标题').strip()
+                link = normalize_link(entry.get('link', '') or entry.get('guid', ''))
                 if not link:
                     print(f"⚠️ {source} 的新闻 '{title}' 没有链接，跳过")
                     continue
@@ -114,7 +121,9 @@ def fetch_rss_articles(rss_feeds, max_articles=10):
                 analysis_text += f"【{title}】\n{article_text}\n\n"
 
                 print(f"🔹 {source} - {title} 获取成功")
-                articles.append(f"- [{title}]({link})")
+                # 微信对 Markdown 内联链接支持很差，改为"标题 + 独立 URL"两行，
+                # 微信会自动把独立 URL 识别成可点击链接。
+                articles.append(f"- **{title}**\n  {link}")
 
             if articles:
                 category_content += f"### {source}\n" + "\n".join(articles) + "\n\n"
@@ -146,12 +155,22 @@ def summarize(text):
 def send_to_wechat(title, content):
     for key in server_chan_keys:
         url = f"https://sctapi.ftqq.com/{key}.send"
-        data = {"title": title, "desp": content}
-        response = requests.post(url, data=data, timeout=10)
-        if response.ok:
-            print(f"✅ 推送成功: {key}")
-        else:
-            print(f"❌ 推送失败: {key}, 响应：{response.text}")
+        # 用 json 提交，避免表单编码导致中文乱码
+        try:
+            response = requests.post(url, json={"title": title, "desp": content}, timeout=15)
+            result = {}
+            try:
+                result = response.json()
+            except Exception:
+                pass
+            code = result.get("code")
+            # Server酱成功时 code=0；HTTP 200 不代表推送成功
+            if response.ok and code == 0:
+                print(f"✅ 推送成功: {key}")
+            else:
+                print(f"❌ 推送失败: {key}, HTTP {response.status_code}, 响应: {response.text}")
+        except Exception as e:
+            print(f"❌ 推送异常: {key}, {type(e).__name__}: {e}")
 
 
 if __name__ == "__main__":
@@ -159,11 +178,14 @@ if __name__ == "__main__":
 
     # 每个网站获取最多 5 篇文章
     articles_data, analysis_text = fetch_rss_articles(rss_feeds, max_articles=5)
-    
+
+    if not analysis_text.strip():
+        raise RuntimeError("所有 RSS 源均未取到内容，终止推送以避免发送空消息。")
+
     # AI生成摘要
     summary = summarize(analysis_text)
 
-    # 生成仅展示标题和链接的最终消息
+    # 生成推送内容
     final_summary = f"📅 **{today_str} 财经新闻摘要**\n\n✍️ **今日分析总结：**\n{summary}\n\n---\n\n"
     for category, content in articles_data.items():
         if content.strip():
