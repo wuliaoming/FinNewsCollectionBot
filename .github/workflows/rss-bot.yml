@@ -2,8 +2,8 @@ name: 📡 RSS 财经新闻自动推送
 
 on:
   schedule:
-    - cron: '0 0 * * *'  # 北京时间 9:00 (UTC 1:00)
-    - cron: '0 10 * * *'  # 北京时间 17:00 (UTC 9:00)
+    - cron: '0 1 * * *'  # 北京时间 09:00 (UTC 01:00)
+    - cron: '0 9 * * *'  # 北京时间 17:00 (UTC 09:00)
 
   workflow_dispatch:  # 允许手动触发
 
@@ -12,18 +12,18 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: 📥 克隆仓库
-        uses: actions/checkout@v3
+        uses: actions/checkout@v7
 
       - name: 🛠️ 设置 Python 环境
-        uses: actions/setup-python@v4
+        uses: actions/setup-python@v7
         with:
-          python-version: '3.9'
+          python-version: '3.11'
 
       - name: 📦 安装依赖
         run: |
           cd $GITHUB_WORKSPACE
           pip install -U pip setuptools wheel
-          pip install lxml[html_clean] 
+          pip install "lxml[html_clean]"
           pip install -r requirements.txt
 
       - name: 🔑 设置环境变量
